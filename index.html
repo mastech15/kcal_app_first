@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>kcal.js</title>
+<meta name="claude:search" content="スマホ向けのカロリー計算アプリ。食品ボタンをタップするとカロリーが加算される。VS Code風のダークなコードエディタ画面で、今日・週・月の合計、プリセット編集、バックアップ機能がある。">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&display=swap">
+<style>
+:root{color-scheme:dark;--bg:#1e1e1e;--fg:#d4d4d4;--num:#b5cea8;--str:#ce9178;--kw:#569cd6;--cm:#6a9955;--fn:#dcdcaa;--err:#f44747;--line:#333;--btn:#252526;
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0 auto;background:var(--bg);color:var(--fg);font:15px/1.7 'JetBrains Mono',Consolas,Menlo,monospace;padding:12px 14px 40px;max-width:560px}
+.cm{color:var(--cm)}.kw{color:var(--kw)}.num{color:var(--num)}.str{color:var(--str)}.fn{color:var(--fn)}.err{color:var(--err)}
+input{background:#2d2d2d;color:var(--num);border:1px solid var(--line);font:inherit;padding:0 6px;border-radius:3px;min-width:0}
+#goal{width:5.5em}
+.btn{display:flex;justify-content:space-between;width:100%;min-height:48px;align-items:center;background:var(--btn);border:1px solid var(--line);border-radius:4px;color:var(--fg);font:inherit;padding:6px 12px;margin-bottom:6px;text-align:left}
+.btn:active{background:#094771}
+.row{display:flex;gap:6px}.row .btn{justify-content:center;margin:0;padding:6px 4px}
+.tabs{margin-bottom:10px}.tabs .btn{min-height:40px;color:var(--cm)}.tabs .on{color:var(--fn);border-color:var(--kw)}
+.log div{display:flex;gap:10px}
+.x{margin-left:auto;color:var(--cm);background:none;border:0;font:inherit;padding:0 6px}
+.bar{height:6px;background:#333;border-radius:3px;overflow:hidden;flex:1;align-self:center}
+.bar i{display:block;height:100%;background:var(--num)}
+.r{display:flex;gap:8px}.r .l{width:6.2em;flex:none}.r .v{width:3.8em;text-align:right;flex:none}
+.pr{display:flex;gap:4px;margin-bottom:6px;align-items:center}
+.pr input{height:40px}.pr .n{flex:1 1 0}.pr .a{width:4.6em}.pr .k{width:4.2em}
+.pr .x{min-width:40px;height:40px}
+.gap{margin-top:14px}
+</style>
+<link rel="manifest" href="manifest.json"><meta name="theme-color" content="#1e1e1e"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="kcal"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><link rel="apple-touch-icon" href="icon-180.png"><link rel="icon" href="icon-192.png">
+</head>
+<body>
+<div class="row tabs" id="tabs"></div>
+<div id="main"></div>
+
+<script>
+const DEF=[["白ご飯","50g",78],["白ご飯","100g",156],["白ご飯","150g",234],["白ご飯","200g",312],["鶏むね肉","250g",263],["卵","1個",71],["オートミール","50g",190]].map(([n,a,k])=>({n,a,k}));
+const KEY="kcal-v1";
+let S={goal:1800,days:{},presets:null,ts:0};
+try{const r=localStorage.getItem(KEY);if(r)S=JSON.parse(r)}catch(e){}
+S.presets=S.presets||DEF.map(x=>({...x}));S.days=S.days||{};S.goal=S.goal||1800;
+let view="day",off=0,cloud="local only";
+const $=id=>document.getElementById(id);
+const p2=n=>String(n).padStart(2,"0");
+const fmt=d=>d.getFullYear()+"-"+p2(d.getMonth()+1)+"-"+p2(d.getDate());
+const today=()=>fmt(new Date());
+const sum=a=>(a||[]).reduce((s,x)=>s+x.k,0);
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+
+/* ---- save / cloud ---- */
+let db=null,pushT=null;
+function push(){clearTimeout(pushT);pushT=setTimeout(async()=>{if(!db)return;try{await db.set({json:JSON.stringify(S),ts:S.ts});cloud="synced "+new Date().toTimeString().slice(0,5);}catch(e){cloud="sync error"}if(view==="cfg")render()},800)}
+function save(){S.ts=Date.now();try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}push()}
+(async()=>{
+  if(!window.claude)return;
+  try{
+    const t=new Promise((_,j)=>setTimeout(()=>j(0),10000));
+    const [d,u]=await Promise.race([Promise.all([claude.use("db"),claude.use("user")]),t]);
+    if(!d||!u)return;
+    const id=await u.id();if(!id)return;
+    db=d.collection("data/users/"+id).doc("state");
+    const snap=await db.get();
+    const c=snap.exists&&snap.data().json?JSON.parse(snap.data().json):null;
+    if(c&&(c.ts||0)>(S.ts||0)){S=c;S.presets=S.presets||DEF;try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}}
+    else await db.set({json:JSON.stringify(S),ts:S.ts||Date.now()});
+    cloud="synced";if(view==="cfg"||view==="day")render();
+  }catch(e){db=null}
+})();
+
+/* ---- helpers ---- */
+function bars(rows){ // rows: [label,kcal]
+  const mx=Math.max(S.goal,...rows.map(r=>r[1]),1);
+  return rows.map(([l,k])=>`<div class="r"><span class="cm l">${l}</span><span class="bar"><i style="width:${k/mx*100}%;${k>S.goal?"background:var(--err)":""}"></i></span><span class="v ${k>S.goal?"err":"num"}">${k||"-"}</span></div>`).join("");
+}
+function stats(rows){
+  const f=rows.filter(r=>r[1]>0),t=rows.reduce((s,r)=>s+r[1],0);
+  return `<div><span class="kw">const</span> <span class="fn">total</span> = <span class="num">${t}</span>;</div>
+  <div><span class="kw">const</span> <span class="fn">avg</span>&nbsp;&nbsp; = <span class="num">${f.length?Math.round(t/f.length):0}</span>; <span class="cm">// ${f.length} days</span></div>`;
+}
+function nav(label){return `<div class="row" style="margin:8px 0"><button class="btn" data-o="-1">&lt;</button><div style="flex:3;text-align:center;align-self:center" class="str">${label}</div><button class="btn" data-o="1" ${off>=0?"disabled style='opacity:.3'":""}>&gt;</button></div>`}
+
+/* ---- views ---- */
+function vDay(){
+  const d=today(),L=S.days[d]||[],t=sum(L),r=S.goal-t;
+  const hist=Object.keys(S.days).filter(k=>k!==d&&S.days[k].length).sort().reverse().slice(0,5);
+  return `<div class="cm">// ${d}</div>
+  <div><span class="kw">const</span> <span class="fn">goal</span>&nbsp;&nbsp;= <input id="goal" type="number" inputmode="numeric" value="${S.goal}">;</div>
+  <div><span class="kw">let</span>&nbsp;&nbsp;<span class="fn">total</span>&nbsp; = <span class="num">${t}</span>;</div>
+  <div><span class="kw">let</span>&nbsp;&nbsp;<span class="fn">remain</span> = <span class="${r<0?"err":"num"}">${r}</span>; <span class="${r<0?"err":"cm"}">${r<0?"// OVER":""}</span></div>
+  <div style="height:6px;background:#333;border-radius:3px;margin:6px 0 12px;overflow:hidden"><i style="display:block;height:100%;width:${Math.min(100,t/S.goal*100)}%;background:var(${r<0?"--err":"--num"})"></i></div>
+  <div class="cm">// tap to add</div><div style="margin:8px 0">
+  ${S.presets.map((f,i)=>`<button class="btn" data-f="${i}"><span><span class="kw">&gt;</span> <span class="str">${esc(f.n)}</span> ${esc(f.a)}</span><span class="num">${f.k}kcal</span></button>`).join("")}</div>
+  <div class="cm">// custom</div><div class="pr"><input class="n" id="cn" placeholder="name"><input class="k" id="ck" type="number" inputmode="numeric" placeholder="kcal" style="width:5em"><button class="btn" id="cadd" style="width:auto;margin:0;min-height:40px">+ add</button></div>
+  <button class="btn" id="undo" style="justify-content:center">&lt;- undo()</button>
+  <div class="cm gap">// log</div><div class="log">${L.slice().reverse().map((x,i)=>`<div><span class="cm">${x.t}</span><span class="num">+${x.k}</span><span class="str">${esc(x.n)}</span><button class="x" data-i="${L.length-1-i}">x</button></div>`).join("")||'<span class="cm">// empty</span>'}</div>
+  <div class="cm gap">// history</div>${hist.map(k=>`<div><span class="cm">${k}</span> <span class="${sum(S.days[k])>S.goal?"err":"num"}">${sum(S.days[k])}</span></div>`).join("")||'<span class="cm">// no data</span>'}`;
+}
+function vWeek(){
+  const n=new Date();n.setHours(0,0,0,0);n.setDate(n.getDate()-(n.getDay()+6)%7+off*7);
+  const rows=[...Array(7)].map((_,i)=>{const x=new Date(n);x.setDate(n.getDate()+i);return [p2(x.getMonth()+1)+"/"+p2(x.getDate())+" "+"日月火水木金土"[x.getDay()],sum(S.days[fmt(x)])]});
+  return `<div class="cm">// weekly</div>${nav(rows[0][0].slice(0,5)+" – "+rows[6][0].slice(0,5))}${stats(rows)}<div style="margin-top:10px">${bars(rows)}</div>`;
+}
+function vMonth(){
+  const n=new Date();const f=new Date(n.getFullYear(),n.getMonth()+off,1);
+  const len=new Date(f.getFullYear(),f.getMonth()+1,0).getDate();
+  const rows=[...Array(len)].map((_,i)=>{const x=new Date(f.getFullYear(),f.getMonth(),i+1);return [p2(x.getMonth()+1)+"/"+p2(i+1)+" "+"日月火水木金土"[x.getDay()],sum(S.days[fmt(x)])]});
+  return `<div class="cm">// monthly</div>${nav(f.getFullYear()+"-"+p2(f.getMonth()+1))}${stats(rows)}<div style="margin-top:10px">${bars(rows)}</div>`;
+}
+function vCfg(){
+  return `<div class="cm">// presets (name / amount / kcal)</div><div style="margin-top:8px">
+  ${S.presets.map((f,i)=>`<div class="pr"><input class="n" data-p="${i}" data-k="n" value="${esc(f.n)}" placeholder="name"><input class="a" data-p="${i}" data-k="a" value="${esc(f.a)}" placeholder="50g"><input class="k" data-p="${i}" data-k="k" type="number" inputmode="numeric" value="${f.k}"><button class="x" data-d="${i}">x</button></div>`).join("")}</div>
+  <button class="btn" id="addp" style="justify-content:center">+ addPreset()</button>
+  <div class="cm gap">// backup (${esc(cloud)})</div>
+  <div class="row" style="margin-top:8px"><button class="btn" id="exp">export()</button><button class="btn" id="imp">import()</button></div>
+  <input type="file" id="file" accept=".json,application/json" hidden>
+  <div class="cm" style="margin-top:8px;font-size:13px">${db?"// 保存先: この端末 + クラウド(同じClaudeアカウントで共有)。念のため export() でJSONを端末に保存できます。":"// 保存先: この端末のみ。月1回くらい export() でJSONを保存しておくと安心です。"}</div>`;
+}
+function render(){
+  $("tabs").innerHTML=[["day","today"],["week","week"],["month","month"],["cfg","config"]].map(([k,l])=>`<button class="btn ${view===k?"on":""}" data-t="${k}">${l}</button>`).join("");
+  $("main").innerHTML={day:vDay,week:vWeek,month:vMonth,cfg:vCfg}[view]();
+}
+
+/* ---- events ---- */
+document.addEventListener("click",async e=>{
+  const g=s=>e.target.closest(s);let b;
+  if(b=g("[data-t]")){view=b.dataset.t;off=0;render()}
+  else if(b=g("[data-o]")){off+=+b.dataset.o;if(off>0)off=0;render()}
+  else if(b=g("[data-f]")){const f=S.presets[b.dataset.f],d=today(),n=new Date();(S.days[d]=S.days[d]||[]).push({t:p2(n.getHours())+":"+p2(n.getMinutes()),n:f.n+" "+f.a,k:f.k});save();render()}
+  else if(g("#cadd")){const k=parseInt($("ck").value,10);if(!(k>0))return;const d=today(),n=new Date();(S.days[d]=S.days[d]||[]).push({t:p2(n.getHours())+":"+p2(n.getMinutes()),n:$("cn").value.trim()||"food",k});save();render()}
+  else if(g("#undo")){(S.days[today()]||[]).pop();save();render()}
+  else if(b=g("[data-i]")){S.days[today()].splice(+b.dataset.i,1);save();render()}
+  else if(b=g("[data-d]")){S.presets.splice(+b.dataset.d,1);save();render()}
+  else if(g("#addp")){S.presets.push({n:"",a:"",k:0});save();render()}
+  else if(g("#imp")){$("file").click()}
+  else if(g("#exp")){
+    try{const dl=window.claude&&await claude.use("downloads");const fn="kcal-backup-"+today()+".json",js=JSON.stringify(S,null,1);if(dl)await dl.save({filename:fn,data:js});else{const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([js],{type:"application/json"}));a.download=fn;a.click()}}
+    catch(err){cloud="export unavailable"}render()}
+});
+document.addEventListener("change",e=>{
+  const t=e.target;
+  if(t.id==="goal"){const v=parseInt(t.value,10);if(v>0){S.goal=v;save()}render()}
+  else if(t.dataset&&t.dataset.p!==undefined){const f=S.presets[t.dataset.p];f[t.dataset.k]=t.dataset.k==="k"?(parseInt(t.value,10)||0):t.value;save()}
+  else if(t.id==="file"&&t.files[0]){const r=new FileReader();r.onload=()=>{try{const c=JSON.parse(r.result);if(!c.days||!c.presets)throw 0;S=c;save();cloud="imported";render()}catch(x){cloud="import failed";render()}};r.readAsText(t.files[0])}
+});
+document.addEventListener("visibilitychange",()=>{if(!document.hidden&&view==="day")render()});
+render();
+</script>
+<script>if("serviceWorker"in navigator)addEventListener("load",()=>navigator.serviceWorker.register("sw.js").catch(()=>{}))</script>
+</body>
+</html>
