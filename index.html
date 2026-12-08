@@ -7,7 +7,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&display=swap">
 <style>
-:root{color-scheme:dark;--bg:#1e1e1e;--fg:#d4d4d4;--num:#b5cea8;--str:#ce9178;--kw:#569cd6;--cm:#6a9955;--fn:#dcdcaa;--err:#f44747;--line:#333;--btn:#252526;
+:root{color-scheme:dark;--bg:#1e1e1e;--fg:#d4d4d4;--num:#b5cea8;--str:#ce9178;--kw:#569cd6;--cm:#6a9955;--fn:#dcdcaa;--err:#ffd60a;--line:#333;--btn:#252526;
 box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
 html{scroll-padding-top:env(safe-area-inset-top,0px)}
 *{box-sizing:border-box}
@@ -28,6 +28,11 @@ input{background:#2d2d2d;color:var(--num);border:1px solid var(--line);font:inhe
 .pr input{height:40px}.pr .n{flex:1 1 0}.pr .a{width:4.6em}.pr .k{width:4.2em}
 .pr .x{min-width:40px;height:40px}
 .gap{margin-top:14px}
+select{background:#2d2d2d;color:var(--fg);border:1px solid var(--line);border-radius:3px;font:inherit;height:40px}
+textarea{width:100%;background:#2d2d2d;color:var(--fg);border:1px solid var(--line);border-radius:3px;font:inherit;font-size:12px;margin-top:6px}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}.chip{background:var(--btn);border:1px solid var(--line);border-radius:4px;color:var(--cm);font:inherit;font-size:13px;min-height:36px;padding:2px 12px}.chip.on{color:var(--fn);border-color:var(--kw)}
+.fh{display:flex;gap:6px;align-items:center;margin:12px 0 6px}.fh .gn{flex:1;min-width:0;height:36px;color:var(--fn)}.fh .x{margin:0;min-width:36px;height:36px;font-size:18px}.fh .cm{flex:none}
+.pg{margin-bottom:10px}.pg .pr{margin-bottom:2px}.pg .g{width:100%;height:32px;font-size:13px;color:var(--cm)}
 </style>
 <link rel="manifest" href="manifest.json"><meta name="theme-color" content="#1e1e1e"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="kcal"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><link rel="apple-touch-icon" href="icon-180.png"><link rel="icon" href="icon-192.png">
 </head>
@@ -40,8 +45,10 @@ const DEF=[["白ご飯","50g",78],["白ご飯","100g",156],["白ご飯","150g",2
 const KEY="kcal-v1";
 let S={goal:1800,days:{},presets:null,ts:0};
 try{const r=localStorage.getItem(KEY);if(r)S=JSON.parse(r)}catch(e){}
-S.presets=S.presets||DEF.map(x=>({...x}));S.days=S.days||{};S.goal=S.goal||1800;
-let view="day",off=0,cloud="local only";
+const GM={"白ご飯":"主食","オートミール":"主食","鶏むね肉":"肉・卵","卵":"肉・卵"};
+function mig(){S.presets=S.presets||DEF.map(x=>({...x}));S.presets.forEach(p=>{if(p.g===undefined)p.g=GM[p.n]||""})}
+mig();S.days=S.days||{};S.goal=S.goal||1800;
+let view="day",off=0,cloud="local only",grp="*",cfgOpen={};
 const $=id=>document.getElementById(id);
 const p2=n=>String(n).padStart(2,"0");
 const fmt=d=>d.getFullYear()+"-"+p2(d.getMonth()+1)+"-"+p2(d.getDate());
@@ -63,7 +70,7 @@ function save(){S.ts=Date.now();try{localStorage.setItem(KEY,JSON.stringify(S))}
     db=d.collection("data/users/"+id).doc("state");
     const snap=await db.get();
     const c=snap.exists&&snap.data().json?JSON.parse(snap.data().json):null;
-    if(c&&(c.ts||0)>(S.ts||0)){S=c;S.presets=S.presets||DEF;try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}}
+    if(c&&(c.ts||0)>(S.ts||0)){S=c;mig();try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}}
     else await db.set({json:JSON.stringify(S),ts:S.ts||Date.now()});
     cloud="synced";if(view==="cfg"||view==="day")render();
   }catch(e){db=null}
@@ -81,21 +88,26 @@ function stats(rows){
 }
 function nav(label){return `<div class="row" style="margin:8px 0"><button class="btn" data-o="-1">&lt;</button><div style="flex:3;text-align:center;align-self:center" class="str">${label}</div><button class="btn" data-o="1" ${off>=0?"disabled style='opacity:.3'":""}>&gt;</button></div>`}
 
+function groups(){const a=[];S.presets.forEach(p=>{const g=p.g||"";if(!a.includes(g))a.push(g)});return a}
+function chipsHtml(){const gs=groups();if(gs.length<2)return"";if(grp!=="*"&&!gs.includes(grp))grp="*";return `<div class="chips">${["*",...gs].map(g=>`<button class="chip ${g===grp?"on":""}" data-g="${esc(g)}">${g==="*"?"all":esc(g||"未分類")}</button>`).join("")}</div>`}
 /* ---- views ---- */
 function vDay(){
   const d=today(),L=S.days[d]||[],t=sum(L),r=S.goal-t;
   const hist=Object.keys(S.days).filter(k=>k!==d&&S.days[k].length).sort().reverse().slice(0,5);
-  return `<div class="cm">// ${d}</div>
+  const bk=S.lastExport||(Object.keys(S.days).sort()[0]?new Date(Object.keys(S.days).sort()[0]).getTime():Date.now());const old=Date.now()-bk>14*864e5;
+  return `${old?'<div class="err" style="font-size:13px">// backup: config → export() (14日以上未保存)</div>':""}<div class="cm">// ${d}</div>
   <div><span class="kw">const</span> <span class="fn">goal</span>&nbsp;&nbsp;= <input id="goal" type="number" inputmode="numeric" value="${S.goal}">;</div>
   <div><span class="kw">let</span>&nbsp;&nbsp;<span class="fn">total</span>&nbsp; = <span class="num">${t}</span>;</div>
   <div><span class="kw">let</span>&nbsp;&nbsp;<span class="fn">remain</span> = <span class="${r<0?"err":"num"}">${r}</span>; <span class="${r<0?"err":"cm"}">${r<0?"// OVER":""}</span></div>
   <div style="height:6px;background:#333;border-radius:3px;margin:6px 0 12px;overflow:hidden"><i style="display:block;height:100%;width:${Math.min(100,t/S.goal*100)}%;background:var(${r<0?"--err":"--num"})"></i></div>
-  <div class="cm">// tap to add</div><div style="margin:8px 0">
-  ${S.presets.map((f,i)=>`<button class="btn" data-f="${i}"><span><span class="kw">&gt;</span> <span class="str">${esc(f.n)}</span> ${esc(f.a)}</span><span class="num">${f.k}kcal</span></button>`).join("")}</div>
+  <div class="cm">// search</div><input id="q" placeholder="食品名 (例: とりむね)" autocomplete="off" style="width:100%;height:44px;color:var(--fg);margin:6px 0"><div id="res"></div><div id="selp"></div>
+  <div class="cm" style="margin-top:12px">// tap to add</div>${chipsHtml()}<div style="margin:8px 0">
+  ${S.presets.map((f,i)=>({f,i})).filter(o=>grp==="*"||(o.f.g||"")===grp).map(({f,i})=>`<button class="btn" data-f="${i}"><span><span class="kw">&gt;</span> <span class="str">${esc(f.n)}</span> ${esc(f.a)}</span><span class="num">${f.k}kcal</span></button>`).join("")}</div>
   <div class="cm">// custom</div><div class="pr"><input class="n" id="cn" placeholder="name"><input class="k" id="ck" type="number" inputmode="numeric" placeholder="kcal" style="width:5em"><button class="btn" id="cadd" style="width:auto;margin:0;min-height:40px">+ add</button></div>
   <button class="btn" id="undo" style="justify-content:center">&lt;- undo()</button>
   <div class="cm gap">// log</div><div class="log">${L.slice().reverse().map((x,i)=>`<div><span class="cm">${x.t}</span><span class="num">+${x.k}</span><span class="str">${esc(x.n)}</span><button class="x" data-i="${L.length-1-i}">x</button></div>`).join("")||'<span class="cm">// empty</span>'}</div>
-  <div class="cm gap">// history</div>${hist.map(k=>`<div><span class="cm">${k}</span> <span class="${sum(S.days[k])>S.goal?"err":"num"}">${sum(S.days[k])}</span></div>`).join("")||'<span class="cm">// no data</span>'}`;
+  <div class="cm gap">// history</div>${hist.map(k=>`<div><span class="cm">${k}</span> <span class="${sum(S.days[k])>S.goal?"err":"num"}">${sum(S.days[k])}</span></div>`).join("")||'<span class="cm">// no data</span>'}
+  <button class="btn gap" id="bk" style="justify-content:center">backup()</button>`;
 }
 function vWeek(){
   const n=new Date();n.setHours(0,0,0,0);n.setDate(n.getDate()-(n.getDay()+6)%7+off*7);
@@ -110,10 +122,14 @@ function vMonth(){
 }
 function vCfg(){
   return `<div class="cm">// presets (name / amount / kcal)</div><div style="margin-top:8px">
-  ${S.presets.map((f,i)=>`<div class="pr"><input class="n" data-p="${i}" data-k="n" value="${esc(f.n)}" placeholder="name"><input class="a" data-p="${i}" data-k="a" value="${esc(f.a)}" placeholder="50g"><input class="k" data-p="${i}" data-k="k" type="number" inputmode="numeric" value="${f.k}"><button class="x" data-d="${i}">x</button></div>`).join("")}</div>
-  <button class="btn" id="addp" style="justify-content:center">+ addPreset()</button>
+  ${groups().map(gn=>`<div class="fd"><div class="fh"><button class="x" data-c="${esc(gn)}">${cfgOpen[gn]===false?"▸":"▾"}</button><input class="gn" data-gn="${esc(gn)}" value="${esc(gn)}" placeholder="未分類"><span class="cm">(${S.presets.filter(p=>(p.g||"")===gn).length})</span><button class="x" data-a="${esc(gn)}">+</button></div>${cfgOpen[gn]===false?"":S.presets.map((f,i)=>(f.g||"")!==gn?"":`<div class="pg"><div class="pr"><input class="n" data-p="${i}" data-k="n" value="${esc(f.n)}" placeholder="name"><input class="a" data-p="${i}" data-k="a" value="${esc(f.a)}" placeholder="50g"><input class="k" data-p="${i}" data-k="k" type="number" inputmode="numeric" value="${f.k}"><button class="x" data-d="${i}">x</button></div></div>`).join("")}</div>`).join("")}</div>
+  <datalist id="gl">${groups().filter(Boolean).map(g=>`<option value="${esc(g)}">`).join("")}</datalist>
+  <div class="row"><button class="btn" id="addp">+ addPreset()</button><button class="btn" id="addf">+ addFolder()</button></div>
   <div class="cm gap">// backup (${esc(cloud)})</div>
   <div class="row" style="margin-top:8px"><button class="btn" id="exp">export()</button><button class="btn" id="imp">import()</button></div>
+  <div class="cm" style="margin-top:10px">// text backup (メモに貼り付けて保存)</div>
+  <textarea id="txt" rows="3" placeholder="copy() → メモに貼り付け / メモから貼り付け → restore()"></textarea>
+  <div class="row" style="margin-top:6px"><button class="btn" id="tcopy">copy()</button><button class="btn" id="trest">restore()</button></div>
   <input type="file" id="file" accept=".json,application/json" hidden>
   <div class="cm" style="margin-top:8px;font-size:13px">${db?"// 保存先: この端末 + クラウド(同じClaudeアカウントで共有)。念のため export() でJSONを端末に保存できます。":"// 保存先: この端末のみ。月1回くらい export() でJSONを保存しておくと安心です。"}</div>`;
 }
@@ -122,28 +138,138 @@ function render(){
   $("main").innerHTML={day:vDay,week:vWeek,month:vMonth,cfg:vCfg}[view]();
 }
 
+/* name|aliases|kcal per 100g|piece g|piece unit  (日本食品標準成分表 八訂 目安・概算) */
+const FOODS=`白ご飯|はくまい ごはん ご飯 白米 らいす|156|150|杯
+玄米ご飯|げんまい 玄米 ごはん|152|150|杯
+食パン|しょくぱん パン とーすと|248|60|枚(6枚切)
+ロールパン|ろーるぱん パン|316|30|個
+クロワッサン|くろわっさん パン|448|40|個
+ベーグル|べーぐる パン|270|90|個
+うどん(ゆで)|うどん 饅飩|95|230|玉
+そば(ゆで)|そば 蕎麦|130|170|玉
+スパゲッティ(乾)|ぱすた パスタ すぱげってぃ|378|0|
+スパゲッティ(ゆで)|ぱすた パスタ すぱげってぃ|150|0|
+中華麺(ゆで)|らーめん ラーメン 中華めん|149|0|
+オートミール|おーとみーる オーツ|380|0|
+もち|おもち 餅 切り餅|223|50|個
+コーンフレーク|こーんふれーく シリアル|380|0|
+鶏むね肉(皮なし)|とりむね 鶏胸 むね肉 ちきん|105|0|
+鶏むね肉(皮つき)|とりむね 鶏胸 むね肉 ちきん|133|0|
+鶏もも肉(皮なし)|とりもも もも肉 ちきん|113|0|
+鶏もも肉(皮つき)|とりもも もも肉 ちきん|190|0|
+ささみ|ささみ 笛身 鶏ささみ ちきん|98|0|
+鶏ひき肉|とりひきにく 鶏挽肉 ひき肉|166|0|
+豚ロース|ぶたろーす ロース 豚肉|248|0|
+豚バラ|ぶたばら 豚三枚肉 豚肉|395|0|
+豚ヒレ|ぶたひれ ヒレ 豚肉|118|0|
+豚ひき肉|ぶたひきにく ひき肉|209|0|
+ウインナー|ういんなー ソーセージ|321|20|本
+ベーコン|べーこん|405|17|枚
+ハム(ロース)|はむ ろーすはむ|196|15|枚
+サケ(生)|さけ 鮭 しゃけ さーもん|124|0|
+サバ(生)|さば 鯖 まさば|211|0|
+さば水煮缶|さばかん 鯖缶 サバ缶|190|190|缶
+ツナ缶(水煮)|つな ツナ缶 まぐろ缶|70|70|缶
+ツナ缶(オイル漬)|つな ツナ缶 まぐろ缶|267|70|缶
+ブリ|ぶり 鰰|222|0|
+タラ|たら 鱈|72|0|
+えび|えび 海老 エビ|82|0|
+いか|いか イカ 烏賊|76|0|
+卵|たまご 玉子 全卵 生卵 えっぐ|142|50|個
+ゆで卵|ゆでたまご ゆで玉子|134|50|個
+納豆|なっとう|190|45|パック
+豆腐(木綿)|とうふ もめん|73|300|丁
+豆腐(絹)|とうふ きぬ|56|300|丁
+厚揚げ|あつあげ 生揚げ|143|0|
+枝豆|えだまめ|125|0|
+牛乳|ぎゅうにゅう げんにゅう ミルク|61|206|杯
+低脂肪牛乳|ていしぼう ぎゅうにゅう ミルク|42|206|杯
+ヨーグルト(無糖)|よーぐると プレーンヨーグルト|56|0|
+チーズ(プロセス)|ちーず プロセスチーズ|313|18|切れ
+バター|ばたー|700|12|大さじ
+ブロッコリー|ぶろっこりー|33|0|
+キャベツ|きゃべつ|21|0|
+トマト|とまと|20|150|個
+きゅうり|きゅうり 胡瓜|13|100|本
+レタス|れたす|11|0|
+にんじん|にんじん 人参|35|0|
+たまねぎ|たまねぎ 玉葱|33|0|
+ほうれん草|ほうれんそう ポパイ|18|0|
+さつまいも|さつまいも 薩摩苋|126|200|本
+バナナ|ばなな|93|100|本
+りんご|りんご 林檎|56|250|個
+みかん|みかん 蜜柑|46|70|個
+いちご|いちご 苺|31|15|粒
+キウイ|きうい キウイフルーツ|51|85|個
+アボカド|あぼかど|176|140|個
+オリーブ油|おりーぶおいる 油 あぶら|921|12|大さじ
+マヨネーズ|まよ まよねーず|703|12|大さじ
+はちみつ|はちみつ 蜂蜜|294|21|大さじ
+チョコレート(ミルク)|ちょこ ちょこれーと|550|0|
+ポテトチップス|ぽて ぽてち ポテチ|554|0|
+ビール|びーる|40|350|缶
+日本酒|にほんしゅ さけ 酒|109|180|合
+赤ワイン|わいん あかわいん|68|120|杯`.trim().split("\n").map(l=>{const [n,a,k,p,u]=l.split("|");return{n,al:a.split(" "),k:+k,p:+p||0,u:u||"",keys:[]}});
+function norm(s){return String(s).normalize("NFKC").toLowerCase().replace(/[\u3041-\u3096]/g,c=>String.fromCharCode(c.charCodeAt(0)+96)).replace(/[\s・ー()]/g,"")}
+FOODS.forEach(f=>{f.keys=[f.n,...f.al].map(norm)});
+function ed(q,s){const m=q.length,n=s.length;let pv=new Array(n+1).fill(0),cu;for(let i=1;i<=m;i++){cu=[i];for(let j=1;j<=n;j++)cu[j]=Math.min(pv[j]+1,cu[j-1]+1,pv[j-1]+(q[i-1]===s[j-1]?0:1));pv=cu}return Math.min(...pv)}
+let sel=null;
+function search(){
+  const q=norm($("q").value);$("selp").innerHTML="";sel=null;
+  if(!q){$("res").innerHTML="";return}
+  const r=FOODS.map((f,i)=>{let b=0;for(const s of f.keys){let sc=0;if(s.includes(q))sc=100-(s.length-q.length)+(s.startsWith(q)?5:0);else if(q.length>=2){const d=ed(q,s);if(d<=Math.floor((q.length-1)/3))sc=60-d*15}if(sc>b)b=sc}return{i,b}}).filter(o=>o.b>0).sort((a,b)=>b.b-a.b).slice(0,6);
+  $("res").innerHTML=r.length?r.map(o=>{const f=FOODS[o.i];return `<button class="btn" data-s="${o.i}"><span class="str">${esc(f.n)}</span><span class="cm">${f.k}/100g</span></button>`}).join(""):'<span class="cm">// not found → custom</span>';
+}
+function calc(){const f=FOODS[sel],a=parseFloat($("amt").value)||0,p=$("unit").value==="p",g=p?a*f.p:a;return{f,a,p,g,k:Math.round(f.k*g/100)}}
+function updKc(){const c=calc();$("kc").textContent=c.k+"kcal"+(c.p?" ("+Math.round(c.g)+"g)":"")}
+function showSel(){const f=FOODS[sel];$("res").innerHTML="";
+  $("selp").innerHTML=`<div style="margin:6px 0"><span class="str">${esc(f.n)}</span> <span class="cm">// ${f.k}kcal/100g</span></div><div class="pr"><input id="amt" type="number" inputmode="decimal" value="${f.p?1:100}" style="width:5.5em"><select id="unit"><option value="g">g</option>${f.p?`<option value="p" selected>${esc(f.u)}</option>`:""}</select><span class="num" id="kc" style="flex:1"></span><button class="btn" id="fadd" style="width:auto;margin:0;min-height:40px">+ add</button></div>`;updKc()}
+function addFood(){const c=calc();if(!(c.k>0))return;const d=today(),n=new Date();(S.days[d]=S.days[d]||[]).push({t:p2(n.getHours())+":"+p2(n.getMinutes()),n:c.f.n+" "+c.a+(c.p?c.f.u:"g"),k:c.k});save();sel=null;render()}
+function dlAnchor(fn,js){const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([js],{type:"application/json"}));a.download=fn;a.click()}
+async function doExport(){
+  const fn="kcal-backup-"+today()+".json",js=JSON.stringify(S,null,1);
+  try{
+    if(window.claude){const dl=await claude.use("downloads");if(!dl)throw 0;await dl.save({filename:fn,data:js})}
+    else{
+      const f=new File([js],fn,{type:"application/json"});
+      if(navigator.canShare&&navigator.canShare({files:[f]})){try{await navigator.share({files:[f],title:fn})}catch(e){if(e&&e.name==="AbortError"){cloud="canceled";return}dlAnchor(fn,js)}}
+      else dlAnchor(fn,js);
+    }
+    S.lastExport=Date.now();save();cloud="exported";
+  }catch(e){cloud="export unavailable"}
+}
 /* ---- events ---- */
 document.addEventListener("click",async e=>{
   const g=s=>e.target.closest(s);let b;
   if(b=g("[data-t]")){view=b.dataset.t;off=0;render()}
   else if(b=g("[data-o]")){off+=+b.dataset.o;if(off>0)off=0;render()}
+  else if(b=g("[data-c]")){const k=b.dataset.c;cfgOpen[k]=cfgOpen[k]===false;render()}
+  else if(b=g("[data-a]")){S.presets.push({n:"",a:"",k:0,g:b.dataset.a});cfgOpen[b.dataset.a]=true;save();render()}
+  else if(g("#addf")){let n="new-folder",c=1;while(groups().includes(n))n="new-folder"+(++c);S.presets.push({n:"",a:"",k:0,g:n});save();render()}
+  else if(b=g("[data-g]")){grp=b.dataset.g;render()}
   else if(b=g("[data-f]")){const f=S.presets[b.dataset.f],d=today(),n=new Date();(S.days[d]=S.days[d]||[]).push({t:p2(n.getHours())+":"+p2(n.getMinutes()),n:f.n+" "+f.a,k:f.k});save();render()}
   else if(g("#cadd")){const k=parseInt($("ck").value,10);if(!(k>0))return;const d=today(),n=new Date();(S.days[d]=S.days[d]||[]).push({t:p2(n.getHours())+":"+p2(n.getMinutes()),n:$("cn").value.trim()||"food",k});save();render()}
   else if(g("#undo")){(S.days[today()]||[]).pop();save();render()}
   else if(b=g("[data-i]")){S.days[today()].splice(+b.dataset.i,1);save();render()}
   else if(b=g("[data-d]")){S.presets.splice(+b.dataset.d,1);save();render()}
-  else if(g("#addp")){S.presets.push({n:"",a:"",k:0});save();render()}
+  else if(g("#addp")){S.presets.push({n:"",a:"",k:0,g:grp==="*"?"":grp});save();render()}
   else if(g("#imp")){$("file").click()}
-  else if(g("#exp")){
-    try{const dl=window.claude&&await claude.use("downloads");const fn="kcal-backup-"+today()+".json",js=JSON.stringify(S,null,1);if(dl)await dl.save({filename:fn,data:js});else{const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([js],{type:"application/json"}));a.download=fn;a.click()}}
-    catch(err){cloud="export unavailable"}render()}
+  else if(b=g("[data-s]")){sel=+b.dataset.s;showSel()}
+  else if(g("#fadd")){addFood()}
+  else if(g("#exp")||g("#bk")){await doExport();render()}
+  else if(g("#tcopy")){const js=JSON.stringify(S,null,1);$("txt").value=js;try{await navigator.clipboard.writeText(js);S.lastExport=Date.now();save()}catch(e){$("txt").select()}}
+  else if(g("#trest")){try{const c=JSON.parse($("txt").value);if(!c.days||!c.presets)throw 0;S=c;mig();save();cloud="restored"}catch(x){cloud="restore failed"}render()}
 });
 document.addEventListener("change",e=>{
   const t=e.target;
   if(t.id==="goal"){const v=parseInt(t.value,10);if(v>0){S.goal=v;save()}render()}
-  else if(t.dataset&&t.dataset.p!==undefined){const f=S.presets[t.dataset.p];f[t.dataset.k]=t.dataset.k==="k"?(parseInt(t.value,10)||0):t.value;save()}
-  else if(t.id==="file"&&t.files[0]){const r=new FileReader();r.onload=()=>{try{const c=JSON.parse(r.result);if(!c.days||!c.presets)throw 0;S=c;save();cloud="imported";render()}catch(x){cloud="import failed";render()}};r.readAsText(t.files[0])}
+  else if(t.dataset&&t.dataset.gn!==undefined){const o=t.dataset.gn,nw=t.value.trim();S.presets.forEach(p=>{if((p.g||"")===o)p.g=nw});save();render()}
+  else if(t.dataset&&t.dataset.p!==undefined){const f=S.presets[t.dataset.p];f[t.dataset.k]=t.dataset.k==="k"?(parseInt(t.value,10)||0):t.value;save();if(t.dataset.k==="g")render()}
+  else if(t.id==="file"&&t.files[0]){const r=new FileReader();r.onload=()=>{try{const c=JSON.parse(r.result);if(!c.days||!c.presets)throw 0;S=c;mig();save();cloud="imported";render()}catch(x){cloud="import failed";render()}};r.readAsText(t.files[0])}
 });
+try{navigator.storage.persist().catch(()=>{})}catch(e){}
+document.addEventListener("input",e=>{if(e.target.id==="q")search();else if(e.target.id==="amt"&&sel!==null)updKc()});
+document.addEventListener("change",e=>{if(e.target.id==="unit"&&sel!==null)updKc()});
 document.addEventListener("visibilitychange",()=>{if(!document.hidden&&view==="day")render()});
 render();
 </script>
